@@ -167,7 +167,10 @@ export class GoogleLiveAPIClient extends EventEmitter {
   }
 
   private processServerMessage(message: any): void {
+    console.log('[GoogleLiveAPI] Received server message:', JSON.stringify(message, null, 2));
+    
     if (message.setupComplete) {
+      console.log('[GoogleLiveAPI] ✅ Setup complete - emitting ready event');
       this.emit('ready');
     } else if (message.serverContent) {
       const content = message.serverContent;
@@ -214,10 +217,12 @@ export class GoogleLiveAPIClient extends EventEmitter {
 
   sendAudio(audioData: ArrayBuffer, timestamp?: number, sequenceNumber?: number): void {
     if (!this.isConnected || !this.ws) {
-      console.warn('Cannot send audio: WebSocket not connected');
+      console.warn('[GoogleLiveAPI] Cannot send audio: WebSocket not connected');
       return;
     }
 
+    console.log(`[GoogleLiveAPI] Sending audio chunk: ${audioData.byteLength} bytes PCM`);
+    
     const base64Audio = arrayBufferToBase64(audioData);
     const message: any = {
       realtimeInput: {

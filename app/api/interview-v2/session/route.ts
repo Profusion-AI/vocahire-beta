@@ -102,7 +102,7 @@ export async function GET(request: NextRequest) {
 
         // Set up event handlers
         liveClient.on('ready', () => {
-          console.log('[Session API] Google Live API ready');
+          console.log('[Session API] ✅ Google Live API ready - sending ready control message');
           sendMessage({
             type: 'control',
             control: { type: 'ready' }

@@ -18,6 +18,7 @@ import SessionStatus from './SessionStatus';
 import type { RealtimeInputSchema } from '@/src/genkit/schemas/types'; // Removed GenkitSessionConfig
 import { z } from 'zod';
 import type { ExtendedSessionConfig } from '../page'; // Import ExtendedSessionConfig
+import { AudioProcessor } from '@/lib/audio-processing';
 
 // Alias SessionConfig to ExtendedSessionConfig
 type SessionConfig = ExtendedSessionConfig;
@@ -48,6 +49,15 @@ export function LiveInterview({ sessionConfig, realtimeHook, onEnd, reconnectAtt
     channelCount: 1,
   });
   
+  // Initialize audio processor
+  const audioProcessorRef = useRef<AudioProcessor | null>(null);
+  
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      audioProcessorRef.current = new AudioProcessor();
+    }
+  }, []);
+  
   // Handle microphone when interview starts
   useEffect(() => {
     // When we reach the interview stage after mic check, start the audio stream
@@ -77,33 +87,40 @@ export function LiveInterview({ sessionConfig, realtimeHook, onEnd, reconnectAtt
     // Add detailed logging before the guard
     console.log(`[LiveInterview] sendData useEffect: status=${status}, isConnected=${isConnected}, isActive=${audioStream.isActive}`);
 
-    if ((status !== 'streaming' && status !== 'connected') || !audioStream.isActive) {
-      console.warn(`[LiveInterview] sendData bypassed: status is not 'streaming' or 'connected', or audio is not active. Current status: ${status}.`);
+    if ((status !== 'streaming' && status !== 'connected') || !audioStream.isActive || !audioProcessorRef.current) {
+      console.warn(`[LiveInterview] sendData bypassed: status is not 'streaming' or 'connected', or audio is not active, or AudioProcessor not ready. Current status: ${status}.`);
       return;
     }
 
-    const interval = setInterval(() => {
+    const interval = setInterval(async () => {
       const audioBuffer = audioStream.getAudioBuffer();
-      if (audioBuffer && audioBuffer.byteLength > 0) {
-        // Convert to base64
-        const bytes = new Uint8Array(audioBuffer);
-        let binary = '';
-        for (let i = 0; i < bytes.byteLength; i++) {
-          binary += String.fromCharCode(bytes[i]);
+      if (audioBuffer && audioBuffer.byteLength > 0 && audioProcessorRef.current) {
+        try {
+          // Create a blob from the raw audio buffer
+          const audioBlob = new Blob([audioBuffer], { type: 'audio/webm' });
+          
+          // Process audio to 16kHz PCM using the AudioProcessor
+          const processedPCM = await audioProcessorRef.current.processAudioForLiveAPI(audioBlob);
+          
+          // Convert processed PCM to base64
+          const base64Audio = audioProcessorRef.current.arrayBufferToBase64(processedPCM);
+          
+          console.log(`[LiveInterview] Sending processed audio: original=${audioBuffer.byteLength}bytes, processed=${processedPCM.byteLength}bytes`);
+          
+          sendData({
+            sessionId: sessionConfig.sessionId || `session_${Date.now()}`,
+            userId: sessionConfig.userId,
+            jobRole: sessionConfig.jobRole,
+            interviewType: sessionConfig.interviewType === 'Behavioral' ? 'Behavioral' :
+                          sessionConfig.interviewType === 'Technical' ? 'Technical' :
+                          sessionConfig.interviewType === 'General' ? 'General' : 'General', // Changed 'situational' to 'General'
+            difficulty: 'mid',
+            systemInstruction: `You are an interviewer conducting a ${sessionConfig.interviewType} interview for a ${sessionConfig.jobRole} position.`,
+            audioChunk: base64Audio,
+          } satisfies z.infer<typeof RealtimeInputSchema>);
+        } catch (error) {
+          console.error('[LiveInterview] Failed to process audio:', error);
         }
-        const base64Audio = btoa(binary);
-        
-        sendData({
-          sessionId: sessionConfig.sessionId || `session_${Date.now()}`,
-          userId: sessionConfig.userId,
-          jobRole: sessionConfig.jobRole,
-          interviewType: sessionConfig.interviewType === 'Behavioral' ? 'Behavioral' :
-                        sessionConfig.interviewType === 'Technical' ? 'Technical' :
-                        sessionConfig.interviewType === 'General' ? 'General' : 'General', // Changed 'situational' to 'General'
-          difficulty: 'mid',
-          systemInstruction: `You are an interviewer conducting a ${sessionConfig.interviewType} interview for a ${sessionConfig.jobRole} position.`,
-          audioChunk: base64Audio,
-        } satisfies z.infer<typeof RealtimeInputSchema>);
       }
     }, 100); // Send every 100ms
 
@@ -112,7 +129,7 @@ export function LiveInterview({ sessionConfig, realtimeHook, onEnd, reconnectAtt
 
   // Play AI audio responses
   const playNextChunk = useCallback(async () => {
-    if (aiAudioQueue.length === 0 || speakerMuted) {
+    if (aiAudioQueue.length === 0 || speakerMuted || !audioProcessorRef.current) {
       setIsPlaying(false);
       return;
     }
@@ -121,20 +138,18 @@ export function LiveInterview({ sessionConfig, realtimeHook, onEnd, reconnectAtt
     const base64Audio = aiAudioQueue[0];
     
     try {
-      // Decode base64 to ArrayBuffer
-      const binaryString = atob(base64Audio);
-      const bytes = new Uint8Array(binaryString.length);
-      for (let i = 0; i < binaryString.length; i++) {
-        bytes[i] = binaryString.charCodeAt(i);
-      }
-
+      // Decode base64 to ArrayBuffer (this is PCM data from Gemini Live API)
+      const pcmData = audioProcessorRef.current.base64ToArrayBuffer(base64Audio);
+      
+      // Process PCM audio from Live API (24kHz) to playable format
+      const audioBuffer = await audioProcessorRef.current.processAudioFromLiveAPI(pcmData);
+      
       // Create audio context if needed
       if (!audioContextRef.current) {
         audioContextRef.current = new AudioContext();
       }
-
-      // Decode audio data
-      const audioBuffer = await audioContextRef.current.decodeAudioData(bytes.buffer);
+      
+      console.log(`[LiveInterview] Playing AI audio: ${pcmData.byteLength} bytes PCM -> ${audioBuffer.duration.toFixed(2)}s`);
       
       // Create and play audio source
       const source = audioContextRef.current.createBufferSource();
@@ -149,8 +164,14 @@ export function LiveInterview({ sessionConfig, realtimeHook, onEnd, reconnectAtt
       
       source.start();
     } catch (err) {
-      console.error('Failed to play audio:', err);
+      console.error('[LiveInterview] Failed to play AI audio:', err);
+      // Remove the problematic chunk and try next
+      aiAudioQueue.shift();
       setIsPlaying(false);
+      // Try to play next chunk after error
+      if (aiAudioQueue.length > 0) {
+        setTimeout(() => playNextChunk(), 100);
+      }
     }
   }, [aiAudioQueue, speakerMuted]);
 

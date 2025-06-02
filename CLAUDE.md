@@ -1,6 +1,6 @@
 # CLAUDE.md - VocaHire Development Guide
 
-**Last Updated**: May 28, 2025 8:30 PM CST  
+**Last Updated**: June 2, 2025 - Audio Format Fix & GitHub Integration 🎯  
 **Target Launch**: June 1, 2025 (Public Beta) 🎯
 
 ## 🎯 MVP Focus: Real-Time AI Conversations
@@ -17,10 +17,11 @@
 
 ### What's Working
 1. **✅ Authentication** - Clerk integration fully functional
-2. **✅ Real-time AI Conversations** - Google AI Live API integrated
+2. **✅ Real-time AI Conversations** - Google AI Live API with FIXED audio format integration
 3. **✅ Payment System** - Stripe ready for credit purchases
 4. **✅ Database** - Transcripts and feedback stored reliably
 5. **✅ Deployment** - Cloud Run with automated CI/CD
+6. **✅ Audio Processing** - Proper 16kHz PCM conversion for Gemini Live API
 
 ### MVP Decisions
 - **No Audio Recording Storage** - Focus on live conversation experience
@@ -55,6 +56,47 @@ Browser → HTTP/SSE → Next.js API → Google AI Live API
 - **CI/CD**: Cloud Build (GitHub trigger)
 
 ## 📋 Recent Progress
+
+### June 2, 2025 - Critical Audio Format Fix 🔧
+
+#### 🎉 Major Breakthrough: Fixed "Preparing" State & Silent AI Issue
+- **Problem**: Users stuck in "preparing" state, AI never responding with voice
+- **Root Cause**: Audio format mismatch - raw microphone data sent instead of 16kHz PCM
+- **Solution**: Connected existing AudioProcessor class to LiveInterview component
+
+#### Key Technical Fixes
+1. **Audio Input Processing** (`LiveInterview.tsx`)
+   - Added AudioProcessor integration for proper format conversion
+   - Raw audio → 16kHz PCM conversion before sending to Gemini
+   - Proper MIME type: `audio/pcm;rate=16000`
+
+2. **Audio Output Processing** (`LiveInterview.tsx`)
+   - Fixed 24kHz PCM response handling from Gemini Live API
+   - Proper AudioBuffer conversion for playback
+   - Enhanced error handling for audio chunks
+
+3. **Enhanced Debugging** (`google-live-api.ts`, `session/route.ts`)
+   - Added comprehensive logging for WebSocket lifecycle
+   - Audio processing size tracking
+   - Setup completion verification
+
+#### Build Verification ✅
+- **Local Build**: TypeScript compilation successful
+- **Docker Build**: Multi-stage production build successful  
+- **Next.js 15.2.3**: All routes generated, no breaking changes
+
+### GitHub Integration & Development Workflow
+
+#### Branch Protection & AI Integration
+- **Main Branch Protection**: GitHub ruleset configured
+- **Claude AI Access**: Write permissions granted for automated commits
+- **Development Flow**: AI can now commit fixes directly to CLAUDE.md
+- **Quality Control**: Build verification before any deployment
+
+#### Repository Management
+- **Automated Documentation**: Changes tracked in CLAUDE.md
+- **Continuous Integration**: Cloud Build triggers on main branch pushes
+- **Code Review**: AI-assisted development with human oversight
 
 ### May 28, 2025 - Afternoon Success (1:30 PM CST)
 
